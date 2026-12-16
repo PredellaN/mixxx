@@ -140,7 +140,12 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     void slotCloneChannel(EngineChannel* pChannel);
     void slotCloneFromDeck(double deck);
     void slotCloneFromSampler(double sampler);
+#ifdef __STEM__
+    void loadTrackFromGroup(const QString& group,
+            mixxx::StemChannelSelection stemMask = mixxx::StemChannelSelection());
+#else
     void loadTrackFromGroup(const QString& group);
+#endif
     void slotLoadTrackFromDeck(double deck);
     void slotLoadTrackFromSampler(double sampler);
     void slotLoadTrackFromPreviewDeck(double deck);
@@ -193,6 +198,8 @@ class BaseTrackPlayerImpl : public BaseTrackPlayer {
     std::unique_ptr<ControlEncoder> m_pTrackColorSelect;
 
 #ifdef __STEM__
+    // Load specific stem from deck
+    std::vector<std::unique_ptr<ControlObject>> m_pLoadStemFromDeck;
     // Stems color
     std::vector<std::unique_ptr<ControlObject>> m_pStemColors;
 #endif

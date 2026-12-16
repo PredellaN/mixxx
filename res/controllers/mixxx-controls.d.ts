@@ -1656,6 +1656,46 @@ declare namespace MixxxControls {
         | 'LoadTrackFromDeck'
 
         /**
+         * Load stem 1 of the track currently loaded to the given deck number.
+         *
+         * @groups [ChannelN], [PreviewDeckN], [SamplerN]
+         * @range integer between 1 and [App],num_decks (inclusive)
+         * @feedback Track name & waveform change
+         * @since New in version 2.7.0.
+         */
+        | 'LoadStem1FromDeck'
+
+        /**
+         * Load stem 2 of the track currently loaded to the given deck number.
+         *
+         * @groups [ChannelN], [PreviewDeckN], [SamplerN]
+         * @range integer between 1 and [App],num_decks (inclusive)
+         * @feedback Track name & waveform change
+         * @since New in version 2.7.0.
+         */
+        | 'LoadStem2FromDeck'
+
+        /**
+         * Load stem 3 of the track currently loaded to the given deck number.
+         *
+         * @groups [ChannelN], [PreviewDeckN], [SamplerN]
+         * @range integer between 1 and [App],num_decks (inclusive)
+         * @feedback Track name & waveform change
+         * @since New in version 2.7.0.
+         */
+        | 'LoadStem3FromDeck'
+
+        /**
+         * Load stem 4 of the track currently loaded to the given deck number.
+         *
+         * @groups [ChannelN], [PreviewDeckN], [SamplerN]
+         * @range integer between 1 and [App],num_decks (inclusive)
+         * @feedback Track name & waveform change
+         * @since New in version 2.7.0.
+         */
+        | 'LoadStem4FromDeck'
+
+        /**
          * Load the track currently loaded to the given preview deck number.
          *
          * @groups [ChannelN], [PreviewDeckN], [SamplerN]

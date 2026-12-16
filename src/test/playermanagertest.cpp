@@ -16,6 +16,7 @@
 #include "mixer/deck.h"
 #include "mixer/playerinfo.h"
 #include "mixer/playermanager.h"
+#include "mixer/sampler.h"
 #include "sources/soundsourceproxy.h"
 #include "test/mixxxdbtest.h"
 #include "test/soundsourceproviderregistration.h"
@@ -36,8 +37,8 @@ void deleteTrack(Track* pTrack) {
     delete pTrack;
 };
 
-void waitForTrackToBeLoaded(Deck* pDeck) {
-    while (!pDeck->getEngineDeck()->getEngineBuffer()->isTrackLoaded()) {
+void waitForTrackToBeLoaded(BaseTrackPlayerImpl* pPlayer) {
+    while (!pPlayer->getEngineDeck()->getEngineBuffer()->isTrackLoaded()) {
         QTest::qSleep(100); // millis
     }
 }
@@ -279,3 +280,42 @@ TEST_F(PlayerManagerTest, UnReplaceTest) {
     ASSERT_NE(nullptr, deck1->getLoadedTrack());
     ASSERT_EQ(testId1, deck1->getLoadedTrack()->getId());
 }
+
+#ifdef __STEM__
+TEST_F(PlayerManagerTest, LoadStemFromDeckTest) {
+    auto deck1 = m_pPlayerManager->getDeck(0);
+    auto sampler1 = m_pPlayerManager->getSampler(0);
+    ASSERT_NE(nullptr, deck1);
+    ASSERT_NE(nullptr, sampler1);
+
+    TrackPointer pStemTrack = getOrAddTrackByLocation(
+            getTestDir().filePath(QStringLiteral("stems/stem01/sin_ALAC_24bit.stem.mp4")));
+    ASSERT_NE(nullptr, pStemTrack);
+
+    // Invalid deck numbers should safely do nothing.
+    ControlObject::set(ConfigKey("[Sampler1]", "LoadStem1FromDeck"), 0.0);
+    ControlObject::set(ConfigKey("[Sampler1]", "LoadStem1FromDeck"), 99.0);
+    EXPECT_EQ(nullptr, sampler1->getLoadedTrack());
+
+    deck1->slotLoadTrack(pStemTrack, mixxx::StemChannelSelection(), true);
+    m_pEngine->process(1024);
+    waitForTrackToBeLoaded(deck1);
+    ASSERT_NE(nullptr, deck1->getLoadedTrack());
+    EXPECT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey("[Channel1]", "play")));
+
+    ControlObject::set(ConfigKey("[Sampler1]", "LoadStem2FromDeck"), 1.0);
+    m_pEngine->process(1024);
+    waitForTrackToBeLoaded(sampler1);
+
+    ASSERT_NE(nullptr, sampler1->getLoadedTrack());
+    EXPECT_EQ(pStemTrack->getId(), sampler1->getLoadedTrack()->getId());
+    EXPECT_EQ(mixxx::StemChannelSelection(mixxx::StemChannel::Second),
+            sampler1->getEngineDeck()->getEngineBuffer()->getStemMask());
+    EXPECT_DOUBLE_EQ(0.0, ControlObject::get(ConfigKey("[Sampler1]", "play")));
+
+    // Source deck must remain playing and keep its own stem selection untouched.
+    EXPECT_DOUBLE_EQ(1.0, ControlObject::get(ConfigKey("[Channel1]", "play")));
+    EXPECT_EQ(mixxx::StemChannelSelection(),
+            deck1->getEngineDeck()->getEngineBuffer()->getStemMask());
+}
+#endif

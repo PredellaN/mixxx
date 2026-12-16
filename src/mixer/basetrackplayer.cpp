@@ -2,6 +2,7 @@
 
 #include <QMessageBox>
 #include <QMetaMethod>
+#include <limits>
 #include <memory>
 
 #include "control/controlencoder.h"
@@ -247,6 +248,27 @@ BaseTrackPlayerImpl::BaseTrackPlayerImpl(
             &ControlObject::valueChanged,
             this,
             &BaseTrackPlayerImpl::slotLoadTrackFromPreviewDeck);
+
+#ifdef __STEM__
+    m_pLoadStemFromDeck.reserve(mixxx::kMaxSupportedStems);
+    for (int stemIdx = 0; stemIdx < mixxx::kMaxSupportedStems; ++stemIdx) {
+        m_pLoadStemFromDeck.emplace_back(std::make_unique<ControlObject>(
+                ConfigKey(getGroup(),
+                        QStringLiteral("LoadStem%1FromDeck").arg(stemIdx + 1)),
+                false));
+        const auto stemMask = mixxx::StemChannelSelection::fromInt(1 << stemIdx);
+        connect(m_pLoadStemFromDeck.back().get(),
+                &ControlObject::valueChanged,
+                this,
+                [this, stemMask](double d) {
+                    if (d >= 1.0 && d <= static_cast<double>(std::numeric_limits<int>::max())) {
+                        loadTrackFromGroup(
+                                PlayerManager::groupForDeck(static_cast<int>(d) - 1),
+                                stemMask);
+                    }
+                });
+    }
+#endif
 
     // Waveform controls
     // This acts somewhat like a ControlPotmeter, but the normal _up/_down methods
@@ -831,7 +853,12 @@ void BaseTrackPlayerImpl::slotLoadTrackFromSampler(double d) {
     loadTrackFromGroup(PlayerManager::groupForSampler(sampler - 1));
 }
 
+#ifdef __STEM__
+void BaseTrackPlayerImpl::loadTrackFromGroup(
+        const QString& group, mixxx::StemChannelSelection stemMask) {
+#else
 void BaseTrackPlayerImpl::loadTrackFromGroup(const QString& group) {
+#endif
     EngineChannel* pChannel = m_pEngineMixer->getChannel(group);
     if (!pChannel) {
         return;
@@ -844,7 +871,7 @@ void BaseTrackPlayerImpl::loadTrackFromGroup(const QString& group) {
 
     slotLoadTrack(pTrack,
 #ifdef __STEM__
-            mixxx::StemChannelSelection(),
+            stemMask,
 #endif
             false);
 }
