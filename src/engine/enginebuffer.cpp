@@ -66,11 +66,13 @@ EngineBufferScaleSignalSmith::Preset keylockSignalSmithEngineToPreset(
     case EngineBuffer::KeylockEngine::SoundTouch:
     case EngineBuffer::KeylockEngine::RubberBandFaster:
     case EngineBuffer::KeylockEngine::RubberBandFiner:
+    case EngineBuffer::KeylockEngine::RubberBandR3ShortWindow:
         DEBUG_ASSERT(!"SignalSmith helper called with another type of engine!");
 
         [[fallthrough]];
     default:
-        qWarning() << engine << "has no matching SignalSmith preset so fall back to default.";
+        qWarning() << static_cast<int>(engine)
+                   << "has no matching SignalSmith preset so fall back to default.";
         [[fallthrough]];
     case EngineBuffer::KeylockEngine::SignalSmithDefault:
         break;
