@@ -1,11 +1,14 @@
 #include "library/librarycontrol.h"
 
+#include <QAbstractItemModel>
 #include <QApplication>
 #include <QCheckBox>
+#include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QModelIndex>
 #include <QWindow>
 #include <QtDebug>
+#include <cmath>
 
 #include "control/controlencoder.h"
 #include "control/controlobject.h"
@@ -498,6 +501,29 @@ LibraryControl::LibraryControl(Library* pLibrary)
                 emit showHideTrackMenu(show);
             });
 
+    // Number of tracks in the active library track view (read-only)
+    m_pTrackCount = std::make_unique<ControlObject>(
+            ConfigKey("[Library]", "track_count"));
+    m_pTrackCount->setReadOnly();
+
+    // Currently selected row index in the active library track view (-1 if empty/none)
+    m_pCurrentRow = std::make_unique<ControlObject>(
+            ConfigKey("[Library]", "current_row"));
+    m_pCurrentRow->setDefaultValue(-1.0);
+    m_pCurrentRow->setAndConfirm(-1.0);
+    m_pCurrentRow->connectValueChangeRequest(
+            this,
+            [this](double value) {
+                if (!m_pActiveTrackTableView || !m_pActiveTrackTableView->model() ||
+                        !std::isfinite(value)) {
+                    return;
+                }
+                const int rowCount = m_pActiveTrackTableView->model()->rowCount();
+                if (value >= 0.0 && value < static_cast<double>(rowCount)) {
+                    m_pActiveTrackTableView->selectRow(static_cast<int>(value));
+                }
+            });
+
     // Deprecated controls
     m_pSelectNextTrack = std::make_unique<ControlPushButton>(ConfigKey("[Playlist]", "SelectNextTrack"));
     connect(m_pSelectNextTrack.get(),
@@ -638,6 +664,11 @@ void LibraryControl::bindLibraryWidget(WLibrary* pLibraryWidget, KeyboardEventFi
             &WLibrary::destroyed,
             this,
             &LibraryControl::libraryWidgetDeleted);
+    connect(m_pLibraryWidget,
+            &QStackedWidget::currentChanged,
+            this,
+            &LibraryControl::updateActiveTrackTableView);
+    updateActiveTrackTableView();
 }
 
 void LibraryControl::bindSearchboxWidget(WSearchLineEdit* pSearchbox) {
@@ -653,6 +684,61 @@ void LibraryControl::bindSearchboxWidget(WSearchLineEdit* pSearchbox) {
 
 void LibraryControl::libraryWidgetDeleted() {
     m_pLibraryWidget = nullptr;
+    updateActiveTrackTableView();
+}
+
+void LibraryControl::updateActiveTrackTableView() {
+    for (const auto& conn : std::as_const(m_activeViewConnections)) {
+        disconnect(conn);
+    }
+    m_activeViewConnections.clear();
+
+    m_pActiveTrackTableView = m_pLibraryWidget
+            ? m_pLibraryWidget->getCurrentTrackTableView()
+            : nullptr;
+    if (m_pActiveTrackTableView) {
+        m_activeViewConnections.append(connect(m_pActiveTrackTableView,
+                &WTrackTableView::trackModelChanged,
+                this,
+                &LibraryControl::updateActiveTrackTableView));
+        if (QAbstractItemModel* pModel = m_pActiveTrackTableView->model()) {
+            m_activeViewConnections.append(connect(pModel,
+                    &QAbstractItemModel::rowsInserted,
+                    this,
+                    &LibraryControl::updateTrackListControls));
+            m_activeViewConnections.append(connect(pModel,
+                    &QAbstractItemModel::rowsRemoved,
+                    this,
+                    &LibraryControl::updateTrackListControls));
+            m_activeViewConnections.append(connect(pModel,
+                    &QAbstractItemModel::modelReset,
+                    this,
+                    &LibraryControl::updateTrackListControls));
+        }
+        if (QItemSelectionModel* pSel = m_pActiveTrackTableView->selectionModel()) {
+            m_activeViewConnections.append(connect(pSel,
+                    &QItemSelectionModel::currentRowChanged,
+                    this,
+                    &LibraryControl::updateTrackListControls));
+        }
+    }
+
+    updateTrackListControls();
+}
+
+void LibraryControl::updateTrackListControls() {
+    const QAbstractItemModel* pModel = m_pActiveTrackTableView
+            ? m_pActiveTrackTableView->model()
+            : nullptr;
+    const QItemSelectionModel* pSel = m_pActiveTrackTableView
+            ? m_pActiveTrackTableView->selectionModel()
+            : nullptr;
+
+    m_pTrackCount->setAndConfirm(pModel ? pModel->rowCount() : 0);
+    m_pCurrentRow->setAndConfirm(
+            (pSel && pSel->currentIndex().isValid())
+                    ? pSel->currentIndex().row()
+                    : -1);
 }
 
 void LibraryControl::sidebarWidgetDeleted() {
