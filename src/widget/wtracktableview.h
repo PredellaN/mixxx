@@ -124,6 +124,7 @@ class WTrackTableView : public WLibraryTableView {
 
   signals:
     void trackMenuVisible(bool visible);
+    void trackModelChanged();
     void focusBorderColorChanged(QColor col);
     void trackPlayedColorChanged(QColor col);
     void trackMissingColorChanged(QColor col);

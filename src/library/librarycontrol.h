@@ -1,6 +1,9 @@
 #pragma once
 
+#include <QList>
+#include <QMetaObject>
 #include <QObject>
+#include <QPointer>
 #include <memory>
 
 #include "control/controlproxy.h"
@@ -17,6 +20,7 @@ class LibraryControl;
 class WLibrary;
 class WLibrarySidebar;
 class WSearchLineEdit;
+class WTrackTableView;
 class KeyboardEventFilter;
 
 class LoadToGroupController : public QObject {
@@ -86,6 +90,10 @@ class LibraryControl : public QObject {
     void slotFocusedWidgetChanged(QWidget* oldW, QWidget* newW);
     void updateFocusedWidgetControls();
     void refocusPrevLibraryWidget();
+
+    // Update active track table view/model observers for track_count and current_row COs
+    void updateActiveTrackTableView();
+    void updateTrackListControls();
 
     void slotMoveUp(double);
     void slotMoveDown(double);
@@ -203,6 +211,10 @@ class LibraryControl : public QObject {
     // Control to show/hide the track menu
     std::unique_ptr<ControlPushButton> m_pShowTrackMenu;
 
+    // Track count (read-only) and current selected row (read/write) in active view
+    std::unique_ptr<ControlObject> m_pTrackCount;
+    std::unique_ptr<ControlObject> m_pCurrentRow;
+
     // Controls to navigate search history
     std::unique_ptr<ControlPushButton> m_pSelectHistoryNext;
     std::unique_ptr<ControlPushButton> m_pSelectHistoryPrev;
@@ -229,6 +241,8 @@ class LibraryControl : public QObject {
     WLibrary* m_pLibraryWidget;
     WLibrarySidebar* m_pSidebarWidget;
     WSearchLineEdit* m_pSearchbox;
+    QPointer<WTrackTableView> m_pActiveTrackTableView;
+    QList<QMetaObject::Connection> m_activeViewConnections;
 
     // Other variables
     ControlProxy m_numDecks;
