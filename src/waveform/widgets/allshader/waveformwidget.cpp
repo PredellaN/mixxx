@@ -50,7 +50,8 @@ WaveformWidget::WaveformWidget(QWidget* parent,
     // The following two renderers work in tandem: if the rendered waveform is
     // for a stem track, WaveformRendererSignalBase will skip rendering and let
     // WaveformRendererStem do the rendering, and vice-versa.
-    pOpacityNode->appendChildNode(addRendererNode<WaveformRendererStem>());
+    pOpacityNode->appendChildNode(addRendererNode<WaveformRendererStem>(
+            ::WaveformRendererAbstract::Play, options, type));
 #endif
     std::unique_ptr<WaveformRendererSignalBase> pWaveformRendererSignal = addWaveformSignalRenderer(
             type, options, ::WaveformRendererAbstract::Play);
@@ -74,7 +75,7 @@ WaveformWidget::WaveformWidget(QWidget* parent,
 #ifdef __STEM__
         pOpacityNode->appendChildNode(
                 addRendererNode<WaveformRendererStem>(
-                        ::WaveformRendererAbstract::Slip));
+                        ::WaveformRendererAbstract::Slip, options, type));
 #endif
         std::unique_ptr<WaveformRendererSignalBase> pSlipNode = addWaveformSignalRenderer(
                 type, options, ::WaveformRendererAbstract::Slip);

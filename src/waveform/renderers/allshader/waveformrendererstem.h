@@ -5,6 +5,7 @@
 #include "rendergraph/geometrynode.h"
 #include "util/class.h"
 #include "waveform/renderers/allshader/waveformrenderersignalbase.h"
+#include "waveform/widgets/waveformwidgettype.h"
 
 class QOpenGLTexture;
 class ControlProxy;
@@ -21,7 +22,9 @@ class allshader::WaveformRendererStem final
             ::WaveformRendererAbstract::PositionSource type =
                     ::WaveformRendererAbstract::Play,
             ::WaveformRendererSignalBase::Options options =
-                    ::WaveformRendererSignalBase::Option::None);
+                    ::WaveformRendererSignalBase::Option::None,
+            ::WaveformWidgetType::Type waveformType =
+                    ::WaveformWidgetType::Simple);
 
     // Pure virtual from WaveformRendererSignalBase, not used
     void onSetup(const QDomNode& node) override;
@@ -58,6 +61,7 @@ class allshader::WaveformRendererStem final
 
   private:
     bool m_isSlipRenderer;
+    ::WaveformWidgetType::Type m_waveformType;
     bool m_splitStemTracks;
 
     bool m_reorderOnChange;

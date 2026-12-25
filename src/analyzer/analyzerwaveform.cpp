@@ -147,12 +147,14 @@ bool AnalyzerWaveform::shouldAnalyze(TrackPointer pTrack) const {
     }
 
 #ifdef __STEM__
-    // If the waveform was generated without stem information but the track has
-    // some, we need to regenerate the waveform.
+    // If the waveform was generated without stem information (or without
+    // per-stem frequency bands) but the track has stems, regenerate it.
     const bool waveformHasStemData = (!pTrackWaveform.isNull() &&
-                                             pTrackWaveform->hasStem()) ||
+                                             pTrackWaveform->hasStem() &&
+                                             pTrackWaveform->hasStemFiltered()) ||
             (!pLoadedTrackWaveform.isNull() &&
-                    pLoadedTrackWaveform->hasStem());
+                    pLoadedTrackWaveform->hasStem() &&
+                    pLoadedTrackWaveform->hasStemFiltered());
     if (!missingWaveform && !waveformHasStemData && isStemTrack) {
         missingWaveform = true;
     }
@@ -185,10 +187,24 @@ void AnalyzerWaveform::createFilters(mixxx::audio::SampleRate sampleRate) {
     m_filters.low->assumeSettled();
     m_filters.mid->assumeSettled();
     m_filters.high->assumeSettled();
+
+    m_stemFilters.resize(mixxx::kMaxSupportedStems);
+    for (auto& stemFilter : m_stemFilters) {
+        stemFilter = {std::make_unique<EngineFilterBessel4Low>(
+                              sampleRate, kLowMidFreqHz),
+                std::make_unique<EngineFilterBessel4Band>(
+                        sampleRate, kLowMidFreqHz, kMidHighFreqHz),
+                std::make_unique<EngineFilterBessel4High>(
+                        sampleRate, kMidHighFreqHz)};
+        stemFilter.low->assumeSettled();
+        stemFilter.mid->assumeSettled();
+        stemFilter.high->assumeSettled();
+    }
 }
 
 void AnalyzerWaveform::destroyFilters() {
     m_filters = {};
+    m_stemFilters.clear();
 }
 
 bool AnalyzerWaveform::processSamples(const CSAMPLE* pIn, SINT count) {
@@ -219,16 +235,38 @@ bool AnalyzerWaveform::processSamples(const CSAMPLE* pIn, SINT count) {
     }
 
     // This should only append once if count is constant
-    if (count > m_buffers.size) {
+    if (count > m_buffers.size || stemCount != m_buffers.stemCount) {
         m_buffers.low.resize(count);
         m_buffers.mid.resize(count);
         m_buffers.high.resize(count);
         m_buffers.size = count;
+        m_buffers.stemCount = stemCount;
+        if (stemCount > 0) {
+            m_buffers.stemInput.resize(count);
+            m_buffers.stemLow.resize(stemCount);
+            m_buffers.stemMid.resize(stemCount);
+            m_buffers.stemHigh.resize(stemCount);
+            for (int s = 0; s < stemCount; ++s) {
+                m_buffers.stemLow[s].resize(count);
+                m_buffers.stemMid[s].resize(count);
+                m_buffers.stemHigh[s].resize(count);
+            }
+        }
     }
 
     m_filters.low->process(pWaveformInput, &m_buffers.low[0], count);
     m_filters.mid->process(pWaveformInput, &m_buffers.mid[0], count);
     m_filters.high->process(pWaveformInput, &m_buffers.high[0], count);
+
+    for (int s = 0; s < stemCount; ++s) {
+        for (SINT i = 0; i < count; i += 2) {
+            m_buffers.stemInput[i] = pIn[i * stemCount + s * mixxx::kAnalysisChannels];
+            m_buffers.stemInput[i + 1] = pIn[i * stemCount + s * mixxx::kAnalysisChannels + 1];
+        }
+        m_stemFilters[s].low->process(&m_buffers.stemInput[0], &m_buffers.stemLow[s][0], count);
+        m_stemFilters[s].mid->process(&m_buffers.stemInput[0], &m_buffers.stemMid[s][0], count);
+        m_stemFilters[s].high->process(&m_buffers.stemInput[0], &m_buffers.stemHigh[s][0], count);
+    }
 
     m_waveform->setSaveState(Waveform::SaveState::NotSaved);
     m_waveformSummary->setSaveState(Waveform::SaveState::NotSaved);
@@ -268,6 +306,18 @@ bool AnalyzerWaveform::processSamples(const CSAMPLE* pIn, SINT count) {
                             1])};
             storeIfGreater(&m_stride.m_stemData[Left][s], cstem[Left]);
             storeIfGreater(&m_stride.m_stemData[Right][s], cstem[Right]);
+            storeIfGreater(&m_stride.m_stemFilteredData[Left][s][Low],
+                    fabs(m_buffers.stemLow[s][i]));
+            storeIfGreater(&m_stride.m_stemFilteredData[Right][s][Low],
+                    fabs(m_buffers.stemLow[s][i + 1]));
+            storeIfGreater(&m_stride.m_stemFilteredData[Left][s][Mid],
+                    fabs(m_buffers.stemMid[s][i]));
+            storeIfGreater(&m_stride.m_stemFilteredData[Right][s][Mid],
+                    fabs(m_buffers.stemMid[s][i + 1]));
+            storeIfGreater(&m_stride.m_stemFilteredData[Left][s][High],
+                    fabs(m_buffers.stemHigh[s][i]));
+            storeIfGreater(&m_stride.m_stemFilteredData[Right][s][High],
+                    fabs(m_buffers.stemHigh[s][i + 1]));
         }
 
         m_stride.m_position++;

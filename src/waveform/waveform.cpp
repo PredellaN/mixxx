@@ -25,7 +25,9 @@ Waveform::Waveform(const QByteArray& data)
           m_visualSampleRate(0),
           m_audioVisualRatio(0),
           m_textureStride(computeTextureStride(0)),
-          m_completion(-1) {
+          m_completion(-1),
+          m_stemCount(0),
+          m_hasStemFiltered(false) {
     readByteArray(data);
 }
 
@@ -42,7 +44,8 @@ Waveform::Waveform(
           m_audioVisualRatio(0),
           m_textureStride(1024),
           m_completion(-1),
-          m_stemCount(stemCount) {
+          m_stemCount(stemCount),
+          m_hasStemFiltered(maxVisualSamples == -1 && stemCount > 0) {
     int numberOfVisualSamples = 0;
     if (audioSampleRate > 0) {
         if (maxVisualSamples == -1) {
@@ -139,6 +142,34 @@ QByteArray Waveform::toByteArray() const {
         stemIdx++;
     }
 
+    if (m_hasStemFiltered && m_stemCount > 0) {
+        for (int sIdx = 0; sIdx < m_stemCount; ++sIdx) {
+            io::Waveform::FilteredSignal* stemFiltered = waveform.add_signal_stems_filtered();
+            stemFiltered->set_low_cutoff_frequency(600);
+            stemFiltered->set_mid_low_cutoff_frequency(600);
+            stemFiltered->set_mid_high_cutoff_frequency(4000);
+            stemFiltered->set_high_cutoff_frequency(4000);
+
+            io::Waveform::Signal* stemLow = stemFiltered->mutable_low();
+            io::Waveform::Signal* stemMid = stemFiltered->mutable_mid();
+            io::Waveform::Signal* stemHigh = stemFiltered->mutable_high();
+
+            stemLow->set_units(io::Waveform::RMS);
+            stemLow->set_channels(mixxx::kEngineChannelOutputCount);
+            stemMid->set_units(io::Waveform::RMS);
+            stemMid->set_channels(mixxx::kEngineChannelOutputCount);
+            stemHigh->set_units(io::Waveform::RMS);
+            stemHigh->set_channels(mixxx::kEngineChannelOutputCount);
+
+            for (int i = 0; i < dataSize; ++i) {
+                const WaveformData& datum = m_data.at(i);
+                stemLow->add_value(datum.stemsFiltered[sIdx].low);
+                stemMid->add_value(datum.stemsFiltered[sIdx].mid);
+                stemHigh->add_value(datum.stemsFiltered[sIdx].high);
+            }
+        }
+    }
+
     qDebug() << "Writing waveform from byte array:"
              << "dataSize" << dataSize
              << "stemCount" << m_stemCount
@@ -230,6 +261,42 @@ void Waveform::readByteArray(const QByteArray& data) {
         if (stem.units() != io::Waveform::RMS || dataSize > stem.value_size()) {
             for (int i = stem.value_size(); i < dataSize; ++i) {
                 m_data[i].stems[stemIdx] = 0;
+            }
+        }
+    }
+
+    m_hasStemFiltered = m_stemCount > 0 &&
+            waveform.signal_stems_filtered_size() == m_stemCount;
+    if (m_hasStemFiltered) {
+        for (int stemIdx = 0; stemIdx < m_stemCount; ++stemIdx) {
+            const io::Waveform::FilteredSignal& stemFiltered =
+                    waveform.signal_stems_filtered(stemIdx);
+            const io::Waveform::Signal& stemLow = stemFiltered.low();
+            const io::Waveform::Signal& stemMid = stemFiltered.mid();
+            const io::Waveform::Signal& stemHigh = stemFiltered.high();
+
+            const bool stemLowValid = stemFiltered.has_low() &&
+                    stemLow.units() == io::Waveform::RMS;
+            const bool stemMidValid = stemFiltered.has_mid() &&
+                    stemMid.units() == io::Waveform::RMS;
+            const bool stemHighValid = stemFiltered.has_high() &&
+                    stemHigh.units() == io::Waveform::RMS;
+
+            if (!stemLowValid || !stemMidValid || !stemHighValid) {
+                m_hasStemFiltered = false;
+                break;
+            }
+
+            for (int i = 0; i < dataSize; ++i) {
+                m_data[i].stemsFiltered[stemIdx].low = i < stemLow.value_size()
+                        ? static_cast<unsigned char>(stemLow.value(i))
+                        : 0;
+                m_data[i].stemsFiltered[stemIdx].mid = i < stemMid.value_size()
+                        ? static_cast<unsigned char>(stemMid.value(i))
+                        : 0;
+                m_data[i].stemsFiltered[stemIdx].high = i < stemHigh.value_size()
+                        ? static_cast<unsigned char>(stemHigh.value(i))
+                        : 0;
             }
         }
     }

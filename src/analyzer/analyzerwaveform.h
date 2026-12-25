@@ -41,6 +41,9 @@ struct WaveformStride {
             SampleUtil::clear(m_averageFilteredData[i], BandCount);
             if (m_stemCount > 0) {
                 SampleUtil::clear(m_stemData[i], m_stemCount);
+                for (int s = 0; s < m_stemCount; ++s) {
+                    SampleUtil::clear(m_stemFilteredData[i][s], BandCount);
+                }
             } else {
                 DEBUG_ASSERT(m_stemCount == 0);
             }
@@ -61,6 +64,12 @@ struct WaveformStride {
             for (int stemIdx = 0; stemIdx < m_stemCount; stemIdx++) {
                 datum.stems[stemIdx] = static_cast<unsigned char>(std::min(255.0,
                         m_postScaleConversion * m_stemData[i][stemIdx] + 0.5));
+                datum.stemsFiltered[stemIdx].low = static_cast<unsigned char>(std::min(255.0,
+                        m_postScaleConversion * m_stemFilteredData[i][stemIdx][Low] + 0.5));
+                datum.stemsFiltered[stemIdx].mid = static_cast<unsigned char>(std::min(255.0,
+                        m_postScaleConversion * m_stemFilteredData[i][stemIdx][Mid] + 0.5));
+                datum.stemsFiltered[stemIdx].high = static_cast<unsigned char>(std::min(255.0,
+                        m_postScaleConversion * m_stemFilteredData[i][stemIdx][High] + 0.5));
             }
         }
         m_averageDivisor++;
@@ -74,6 +83,9 @@ struct WaveformStride {
             }
             for (int stemIdx = 0; stemIdx < m_stemCount; ++stemIdx) {
                 m_stemData[i][stemIdx] = 0.0f;
+                for (int f = 0; f < BandCount; ++f) {
+                    m_stemFilteredData[i][stemIdx][f] = 0.0f;
+                }
             }
         }
     }
@@ -131,6 +143,7 @@ struct WaveformStride {
     float m_overallData[ChannelCount];
     float m_filteredData[ChannelCount][BandCount];
     float m_stemData[ChannelCount][mixxx::kMaxSupportedStems];
+    float m_stemFilteredData[ChannelCount][mixxx::kMaxSupportedStems][BandCount];
 
     float m_averageOverallData[ChannelCount];
     float m_averageFilteredData[ChannelCount][BandCount];
@@ -183,19 +196,31 @@ class AnalyzerWaveform : public Analyzer {
     };
 
     Filters m_filters;
+    std::vector<Filters> m_stemFilters;
 
     struct Buffers {
         std::vector<float> low;
         std::vector<float> mid;
         std::vector<float> high;
 
+        std::vector<float> stemInput;
+        std::vector<std::vector<float>> stemLow;
+        std::vector<std::vector<float>> stemMid;
+        std::vector<std::vector<float>> stemHigh;
+
         SINT size;
+        int stemCount;
 
         Buffers()
                 : low(),
                   mid(),
                   high(),
-                  size(0) {
+                  stemInput(),
+                  stemLow(),
+                  stemMid(),
+                  stemHigh(),
+                  size(0),
+                  stemCount(0) {
         }
     };
 

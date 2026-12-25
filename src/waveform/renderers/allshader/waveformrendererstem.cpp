@@ -26,6 +26,32 @@ const float kPixelPerStrip = 2;
 #else
 const float kPixelPerStrip = 1;
 #endif
+
+// Modulate saturation and value using the same formula as WaveformRendererHSV,
+// keeping the stem's base hue fixed.
+QColor modulateStemColorByFrequency(
+        const QColor& baseColor, float low, float mid, float high) {
+    float h = 0.0f;
+    float s = 0.0f;
+    float v = 0.0f;
+    baseColor.getHsvF(&h, &s, &v);
+
+    // Multiply by 1.2 to prevent very dark or washed-out colors (matches WaveformRendererHSV).
+    const float total = (low + mid + high) * 1.2f;
+    float lo = 0.0f;
+    float hi = 0.0f;
+    if (total > 0.0f) {
+        lo = low / total;
+        hi = high / total;
+    }
+
+    QColor result;
+    result.setHsvF(std::max(0.0f, h),
+            std::clamp(1.0f - hi, 0.0f, 1.0f),
+            std::clamp(1.0f - lo, 0.0f, 1.0f),
+            baseColor.alphaF());
+    return result;
+}
 } // namespace
 
 using namespace rendergraph;
@@ -35,9 +61,11 @@ namespace allshader {
 WaveformRendererStem::WaveformRendererStem(
         WaveformWidgetRenderer* waveformWidget,
         ::WaveformRendererAbstract::PositionSource type,
-        ::WaveformRendererSignalBase::Options options)
+        ::WaveformRendererSignalBase::Options options,
+        ::WaveformWidgetType::Type waveformType)
         : WaveformRendererSignalBase(waveformWidget, options),
           m_isSlipRenderer(type == ::WaveformRendererAbstract::Slip),
+          m_waveformType(waveformType),
           m_splitStemTracks(false),
           m_outlineOpacity(0.15f),
           m_opacity(0.75f) {
@@ -60,6 +88,9 @@ bool WaveformRendererStem::init() {
 
     if (m_pWaveformRenderer->getGroup().isEmpty()) {
         return true;
+    }
+    if (!WaveformRendererSignalBase::init()) {
+        return false;
     }
     for (int stemIdx = 0; stemIdx < mixxx::kMaxSupportedStems; stemIdx++) {
         QString stemGroup = EngineDeck::getGroupForStem(m_pWaveformRenderer->getGroup(), stemIdx);
@@ -174,8 +205,11 @@ bool WaveformRendererStem::preprocessInner() {
     const double visualIncrementPerStrip = visualIncrementPerPixel * kPixelPerStrip;
 
     // Per-band gain from the EQ knobs.
-    float allGain(1.0);
-    getGains(&allGain, nullptr, nullptr, nullptr);
+    float allGain = 1.0f;
+    float lowGain = 1.0f;
+    float midGain = 1.0f;
+    float highGain = 1.0f;
+    getGains(&allGain, &lowGain, &midGain, &highGain);
 
     const float breadth = static_cast<float>(m_pWaveformRenderer->getBreadth());
     const float stemBreadth = m_splitStemTracks ? breadth / 4.0f : 0;
@@ -187,10 +221,20 @@ bool WaveformRendererStem::preprocessInner() {
     double xVisualFrame = qRound(firstVisualFrame / visualIncrementPerPixel) *
             visualIncrementPerPixel;
 
-    const int numVerticesPerLine = 6; // 2 triangles
+    const bool isFiltered = m_waveformType == ::WaveformWidgetType::Filtered;
+    const bool useLayeredBands = isFiltered && waveform->hasStemFiltered();
 
+    int activeStemCount = 0;
+    for (int stemIdx : std::as_const(m_stackOrder)) {
+        if (stemIdx < stemInfo.size()) {
+            activeStemCount++;
+        }
+    }
+
+    const int numVerticesPerLine = 6; // 2 triangles
+    const int layersPerStem = useLayeredBands ? 6 : 2;
     const int reserved = numVerticesPerLine *
-            (mixxx::audio::ChannelCount::stem() * stripLength + 1);
+            (activeStemCount * layersPerStem * stripLength + 1);
 
     geometry().setDrawingMode(Geometry::DrawingMode::Triangles);
     geometry().allocate(reserved);
@@ -211,61 +255,22 @@ bool WaveformRendererStem::preprocessInner() {
             if (stemIdx >= stemInfo.size()) {
                 continue;
             }
-            // Stem is drawn twice with different opacity level, this allow to
-            // see the maximum signal by transparency
-            for (int layerIdx = 0; layerIdx < 2; layerIdx++) {
-                QColor stemColor = stemInfo[stemIdx].getColor();
-                float color_r = stemColor.redF(),
-                      color_g = stemColor.greenF(),
-                      color_b = stemColor.blueF(),
-                      color_a = stemColor.alphaF() * (layerIdx ? m_opacity : m_outlineOpacity);
-                const int visualFrameStart = std::lround(xVisualFrame - maxSamplingRange);
-                const int visualFrameStop = std::lround(xVisualFrame + maxSamplingRange);
+            const QColor baseStemColor = stemInfo[stemIdx].getColor();
+            const int visualFrameStart = std::lround(xVisualFrame - maxSamplingRange);
+            const int visualFrameStop = std::lround(xVisualFrame + maxSamplingRange);
 
-                const int visualIndexStart = std::max(visualFrameStart * 2, 0);
-                const int visualIndexStop =
-                        std::min(std::max(visualFrameStop, visualFrameStart + 1) * 2, dataSize - 1);
+            const int visualIndexStart = std::max(visualFrameStart * 2, 0);
+            const int visualIndexStop =
+                    std::min(std::max(visualFrameStop, visualFrameStart + 1) * 2, dataSize - 1);
 
-                const qreal rVisualIdx = visualIdx * invDevicePixelRatio;
+            const qreal rVisualIdx = visualIdx * invDevicePixelRatio;
 
-                // Find the max values for current eq in the waveform data.
-                // - Max of left and right
-                uchar u8max{};
-                for (int chn = 0; chn < 2; chn++) {
-                    // data is interleaved left / right
-                    for (int i = visualIndexStart + chn; i < visualIndexStop + chn; i += 2) {
-                        const WaveformData& waveformData = data[i];
-
-                        u8max = math_max(u8max, waveformData.stems[stemIdx]);
-                    }
-                }
-
-                // Cast to float
-                float max = static_cast<float>(u8max) * allGain;
-
-                // Apply the gains
-                if (layerIdx) {
-                    if (selectedStems) {
-                        max *= !(selectedStems & 1 << stemIdx)
-                                ? 0.f
-                                : 1.f;
-                    } else if (!m_pStemMute.empty() && m_pStemMute[stemIdx]->toBool()) {
-                        max = 0;
-                    } else {
-                        float volume = m_pStemGain.empty()
-                                ? 1.f
-                                : static_cast<float>(m_pStemGain[stemIdx]->get());
-                        max *= volume;
-                    }
-                }
-
-                // Lines are thin rectangles
-                // shadow
-                float height = heightFactor * max;
+            const int yIndex = m_splitStemTracks ? stemIdx : stemLayer;
+            auto emitRect = [&](float value, float r, float g, float b, float a) {
+                float height = heightFactor * value;
                 if (m_splitStemTracks) {
                     height = std::min(height, halfBreadth);
                 }
-                const int yIndex = m_splitStemTracks ? stemIdx : stemLayer;
                 vertexUpdater.addRectangle(
                         {static_cast<float>(rVisualIdx - halfStripSize),
                                 yIndex * stemBreadth + halfBreadth - height},
@@ -273,7 +278,96 @@ bool WaveformRendererStem::preprocessInner() {
                                 m_isSlipRenderer
                                         ? yIndex * stemBreadth + halfBreadth
                                         : yIndex * stemBreadth + halfBreadth + height},
-                        {color_r, color_g, color_b, color_a});
+                        {r, g, b, a});
+            };
+
+            if (useLayeredBands) {
+                // Find the max values for each frequency band in the waveform data.
+                uchar u8maxLow{};
+                uchar u8maxMid{};
+                uchar u8maxHigh{};
+                for (int chn = 0; chn < 2; chn++) {
+                    // data is interleaved left / right
+                    for (int i = visualIndexStart + chn; i < visualIndexStop + chn; i += 2) {
+                        const WaveformData& waveformData = data[i];
+                        u8maxLow = math_max(u8maxLow, waveformData.stemsFiltered[stemIdx].low);
+                        u8maxMid = math_max(u8maxMid, waveformData.stemsFiltered[stemIdx].mid);
+                        u8maxHigh = math_max(u8maxHigh, waveformData.stemsFiltered[stemIdx].high);
+                    }
+                }
+
+                float stemVolumeGain = 1.0f;
+                if (selectedStems) {
+                    stemVolumeGain = !(selectedStems & 1 << stemIdx) ? 0.f : 1.f;
+                } else if (!m_pStemMute.empty() && m_pStemMute[stemIdx]->toBool()) {
+                    stemVolumeGain = 0.0f;
+                } else if (!m_pStemGain.empty()) {
+                    stemVolumeGain = static_cast<float>(m_pStemGain[stemIdx]->get());
+                }
+
+                const float rawLow = static_cast<float>(u8maxLow);
+                const float rawMid = static_cast<float>(u8maxMid);
+                const float rawHigh = static_cast<float>(u8maxHigh);
+                const float eqLow = rawLow * lowGain;
+                const float eqMid = rawMid * midGain;
+                const float eqHigh = rawHigh * highGain;
+
+                // Three band layers (low, mid, high) matching WaveformRendererFiltered,
+                // using shades centered on the stem's base color.
+                const QColor filteredBandColors[3] = {
+                        modulateStemColorByFrequency(baseStemColor, 0.6f, 0.4f, 0.0f),
+                        baseStemColor,
+                        modulateStemColorByFrequency(baseStemColor, 0.0f, 0.4f, 0.6f),
+                };
+                // Draw background/outline (layerIdx == 0) at full volume & EQ-neutral,
+                // then foreground (layerIdx == 1) with stem volume and deck EQ applied.
+                for (int layerIdx = 0; layerIdx < 2; ++layerIdx) {
+                    const float bands[3] = {
+                            layerIdx ? eqLow * stemVolumeGain : rawLow,
+                            layerIdx ? eqMid * stemVolumeGain : rawMid,
+                            layerIdx ? eqHigh * stemVolumeGain : rawHigh,
+                    };
+                    const float opacity = layerIdx ? m_opacity : m_outlineOpacity;
+                    for (int bandIdx = 0; bandIdx < 3; ++bandIdx) {
+                        emitRect(bands[bandIdx],
+                                filteredBandColors[bandIdx].redF(),
+                                filteredBandColors[bandIdx].greenF(),
+                                filteredBandColors[bandIdx].blueF(),
+                                filteredBandColors[bandIdx].alphaF() * opacity);
+                    }
+                }
+            } else {
+                // Stem is drawn twice with different opacity level, this allow to
+                // see the maximum signal by transparency
+                uchar u8max{};
+                for (int chn = 0; chn < 2; chn++) {
+                    // data is interleaved left / right
+                    for (int i = visualIndexStart + chn; i < visualIndexStop + chn; i += 2) {
+                        const WaveformData& waveformData = data[i];
+                        u8max = math_max(u8max, waveformData.stems[stemIdx]);
+                    }
+                }
+
+                float stemVolumeGain = 1.0f;
+                if (selectedStems) {
+                    stemVolumeGain = !(selectedStems & 1 << stemIdx) ? 0.f : 1.f;
+                } else if (!m_pStemMute.empty() && m_pStemMute[stemIdx]->toBool()) {
+                    stemVolumeGain = 0.0f;
+                } else if (!m_pStemGain.empty()) {
+                    stemVolumeGain = static_cast<float>(m_pStemGain[stemIdx]->get());
+                }
+
+                for (int layerIdx = 0; layerIdx < 2; layerIdx++) {
+                    float max = static_cast<float>(u8max) * allGain;
+                    if (layerIdx) {
+                        max *= stemVolumeGain;
+                    }
+                    emitRect(max,
+                            baseStemColor.redF(),
+                            baseStemColor.greenF(),
+                            baseStemColor.blueF(),
+                            baseStemColor.alphaF() * (layerIdx ? m_opacity : m_outlineOpacity));
+                }
             }
             stemLayer++;
         }

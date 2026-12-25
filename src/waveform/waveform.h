@@ -26,9 +26,16 @@ struct WaveformFilteredData {
     unsigned char all;
 };
 
+struct WaveformStemFilteredData {
+    unsigned char low;
+    unsigned char mid;
+    unsigned char high;
+};
+
 struct WaveformData {
     WaveformFilteredData filtered;
     unsigned char stems[mixxx::kMaxSupportedStems];
+    WaveformStemFilteredData stemsFiltered[mixxx::kMaxSupportedStems];
 };
 
 class Waveform {
@@ -137,6 +144,10 @@ class Waveform {
         return m_stemCount > 0;
     }
 
+    bool hasStemFiltered() const {
+        return m_hasStemFiltered;
+    }
+
     void dump() const;
 
   private:
@@ -184,6 +195,7 @@ class Waveform {
 
     // The number of stem contained in waveform samples. 0 if not a stem waveform
     int m_stemCount;
+    bool m_hasStemFiltered;
 
     mutable QMutex m_mutex;
 
